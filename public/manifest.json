@@ -1,0 +1,23 @@
+{
+  "manifestVersion": 1,
+  "id": "improve",
+  "name": "Improve",
+  "author": "improve",
+  "repoUrl": "https://github.com/IterativeIntelligence/improve-remnote",
+  "version": {
+    "major": 0,
+    "minor": 0,
+    "patch": 1
+  },
+  "theme": [],
+  "enableOnMobile": true,
+  "unlisted": true,
+  "description": "Sends your flashcard reviews to Improve, at the private link your coach gives you.",
+  "requestNative": false,
+  "requiredScopes": [
+    {
+      "type": "All",
+      "level": "Read"
+    }
+  ]
+}

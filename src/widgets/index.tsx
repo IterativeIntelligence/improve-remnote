@@ -1,0 +1,111 @@
+import { AppEvents, declareIndexPlugin, QueueInteractionScore, type ReactRNPlugin } from '@remnote/plugin-sdk';
+
+const RESULTS: Record<number, string> = {
+  [QueueInteractionScore.AGAIN]: 'forgot',
+  [QueueInteractionScore.HARD]: 'hard',
+  [QueueInteractionScore.GOOD]: 'good',
+  [QueueInteractionScore.EASY]: 'easy',
+};
+
+// What each review holds, as Improve's link takes it.
+const FIELDS = {
+  card: { title: 'Card', text: true },
+  result: { title: 'Result', choices: Object.values(RESULTS) },
+  seconds: { title: 'Time', unit: 's' },
+};
+type Reading = { at: string; value: { card?: string; result: string; seconds?: number } };
+
+const DAY = 24 * 60 * 60 * 1000;
+const LINK_IT = "Ask your Improve coach for a link, then paste it in this plugin's settings.";
+
+/** The reviews of the last `days`, or every one the knowledge base holds. */
+async function reviews(plugin: ReactRNPlugin, days: number): Promise<Reading[]> {
+  const since = Date.now() - days * DAY;
+  const found = await Promise.all((await plugin.card.getAll()).map(async (card) => {
+    const recent = (card.repetitionHistory ?? []).filter(({ date, score }) => score in RESULTS && +new Date(date) >= since);
+    if (!recent.length) return [];
+    const text = (await card.getRem())?.text;
+    const front = text && (await plugin.richText.toString(text)).trim();
+    return recent.map(({ date, score, responseTime }) => ({
+      at: new Date(date).toISOString(),
+      value: { ...(front ? { card: front } : {}), result: RESULTS[score], ...(responseTime ? { seconds: Math.round(responseTime / 100) / 10 } : {}) },
+    }));
+  }));
+  return found.flat();
+}
+
+// A link takes a megabyte at a time.
+function parts(readings: Reading[]): Reading[][] {
+  const made: Reading[][] = [[]];
+  let size = 0;
+  for (const reading of readings) {
+    const bytes = new TextEncoder().encode(JSON.stringify(reading)).length + 1;
+    if (size + bytes > 900_000) { made.push([]); size = 0; }
+    made[made.length - 1].push(reading);
+    size += bytes;
+  }
+  return made;
+}
+
+// Whether it is a whole link, so that no reviews go to an address still being typed.
+function isLink(link: string): boolean {
+  try {
+    const { pathname, searchParams } = new URL(link);
+    return pathname === '/api/c/custom/public/send' && !!searchParams.get('t');
+  } catch { return false; }
+}
+
+// RemNote shows one message of a plugin's every ten seconds and drops the others, so the newest waits its turn.
+let told = 0;
+let waiting: ReturnType<typeof setTimeout>;
+function tell(plugin: ReactRNPlugin, message: string): void {
+  clearTimeout(waiting);
+  waiting = setTimeout(() => { told = Date.now(); void plugin.app.toast(message); }, Math.max(0, told + 10_500 - Date.now()));
+}
+
+/** Sends the last `days` of reviews, or all of them the first time a link is used. Sending one again changes nothing. */
+async function send(plugin: ReactRNPlugin, days: number, say: boolean): Promise<void> {
+  const link = (await plugin.settings.getSetting<string>('link'))?.trim();
+  if (!link || !isLink(link)) {
+    if (link || say) tell(plugin, link ? `That isn't an Improve link. ${LINK_IT}` : LINK_IT);
+    return;
+  }
+  const first = (await plugin.storage.getLocal<string>('sent-to')) !== link;
+  try {
+    const found = await reviews(plugin, first ? Infinity : days);
+    for (const readings of found.length ? parts(found) : []) {
+      // Plain text, so a browser asks the server nothing before it sends.
+      const answer = await fetch(link, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ fields: FIELDS, daily: { sum: 'seconds' }, readings }) });
+      if (answer.status === 403) throw new Error('this link has ended. Ask your Improve coach for a new one.');
+      if (!answer.ok) throw new Error(((await answer.json().catch(() => null)) as { error?: string } | null)?.error ?? `it answered ${answer.status}`);
+    }
+    await plugin.storage.setLocal('sent-to', link);
+    if (say || first) tell(plugin, found.length ? `Improve has your ${found.length} ${found.length === 1 ? 'review' : 'reviews'}${first ? '' : ` of the last ${days} days`}.` : 'Improve is connected. Your reviews are sent as you practice.');
+  } catch (error) {
+    tell(plugin, error instanceof TypeError ? "Couldn't reach Improve. Your reviews are sent the next time you practice or open RemNote." : `Improve didn't take your reviews: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function onActivate(plugin: ReactRNPlugin) {
+  await plugin.settings.registerStringSetting({ id: 'link', title: 'Your Improve link', description: 'Ask your Improve coach to connect RemNote, and paste the link it gives you.', defaultValue: '' });
+  await plugin.app.registerCommand({ id: 'send-reviews', name: 'Send reviews to Improve', action: () => send(plugin, 30, true) });
+  // RemNote doesn't always say that practice ended, so five quiet seconds after an answer sends too.
+  let quiet: ReturnType<typeof setTimeout>;
+  plugin.event.addListener(AppEvents.QueueCompleteCard, undefined, () => {
+    clearTimeout(quiet);
+    quiet = setTimeout(() => send(plugin, 1, false), 5000);
+  });
+  plugin.event.addListener(AppEvents.QueueExit, undefined, () => {
+    clearTimeout(quiet);
+    return send(plugin, 1, false);
+  });
+  // A changed link is answered once it has stayed the same a moment.
+  let settled: ReturnType<typeof setTimeout>;
+  plugin.event.addListener(AppEvents.SettingChanged, 'link', () => {
+    clearTimeout(settled);
+    settled = setTimeout(async () => send(plugin, 30, !!(await plugin.settings.getSetting<string>('link'))?.trim()), 1000);
+  });
+  await send(plugin, 30, false);
+}
+
+declareIndexPlugin(onActivate, async () => {});
