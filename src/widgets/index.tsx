@@ -63,9 +63,12 @@ function tell(plugin: ReactRNPlugin, message: string): void {
   waiting = setTimeout(() => { told = Date.now(); void plugin.app.toast(message); }, Math.max(0, told + 10_500 - Date.now()));
 }
 
+// RemNote shares an add-on's settings across an account's knowledge bases, which may be different people's, so each has a link of its own.
+const setting = (base: { _id: string }) => `link-${base._id}`;
+
 /** Sends the last `days` of reviews, or all of them the first time a link is used. Sending one again changes nothing. */
 async function send(plugin: ReactRNPlugin, days: number, say: boolean): Promise<void> {
-  const link = (await plugin.settings.getSetting<string>('link'))?.trim();
+  const link = (await plugin.settings.getSetting<string>(setting(await plugin.kb.getCurrentKnowledgeBaseData())))?.trim();
   if (!link || !isLink(link)) {
     if (link || say) tell(plugin, link ? `That isn't an Improve link. ${LINK_IT}` : LINK_IT);
     return;
@@ -87,7 +90,8 @@ async function send(plugin: ReactRNPlugin, days: number, say: boolean): Promise<
 }
 
 async function onActivate(plugin: ReactRNPlugin) {
-  await plugin.settings.registerStringSetting({ id: 'link', title: 'Your Improve link', description: 'Ask your Improve coach to connect RemNote, and paste the link it gives you.', defaultValue: '' });
+  const base = await plugin.kb.getCurrentKnowledgeBaseData();
+  await plugin.settings.registerStringSetting({ id: setting(base), title: `Your Improve link for ${base.name}`, description: `Ask your Improve coach to connect RemNote, and paste the link it gives you. Only reviews in ${base.name} are sent to it.`, defaultValue: '' });
   await plugin.app.registerCommand({ id: 'send-reviews', name: 'Send reviews to Improve', action: () => send(plugin, 30, true) });
   // RemNote doesn't always say that practice ended, so five quiet seconds after an answer sends too.
   let quiet: ReturnType<typeof setTimeout>;
@@ -101,9 +105,9 @@ async function onActivate(plugin: ReactRNPlugin) {
   });
   // A changed link is answered once it has stayed the same a moment.
   let settled: ReturnType<typeof setTimeout>;
-  plugin.event.addListener(AppEvents.SettingChanged, 'link', () => {
+  plugin.event.addListener(AppEvents.SettingChanged, setting(base), () => {
     clearTimeout(settled);
-    settled = setTimeout(async () => send(plugin, 30, !!(await plugin.settings.getSetting<string>('link'))?.trim()), 1000);
+    settled = setTimeout(async () => send(plugin, 30, !!(await plugin.settings.getSetting<string>(setting(base)))?.trim()), 1000);
   });
   await send(plugin, 30, false);
 }
