@@ -14,7 +14,7 @@ Your past reviews are sent the first time. After that, reviews are sent when Rem
 This plugin sends data to a third party: Improve, at the link you paste. For each review it sends
 
 - when you answered the card,
-- the text of the card's front,
+- the text of the card's front, or of its answer when the front is a picture, or the picture's address when neither has any text,
 - how it went: forgot, hard, good or easy,
 - how many seconds you took.
 

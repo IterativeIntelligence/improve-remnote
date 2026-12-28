@@ -1,4 +1,4 @@
-import { AppEvents, declareIndexPlugin, QueueInteractionScore, type ReactRNPlugin } from '@remnote/plugin-sdk';
+import { AppEvents, declareIndexPlugin, QueueInteractionScore, type ReactRNPlugin, type RichTextInterface } from '@remnote/plugin-sdk';
 
 const RESULTS: Record<number, string> = {
   [QueueInteractionScore.AGAIN]: 'forgot',
@@ -18,17 +18,22 @@ type Reading = { at: string; value: { card?: string; result: string; seconds?: n
 const DAY = 24 * 60 * 60 * 1000;
 const LINK_IT = "Ask your Improve coach for a link, then paste it in this plugin's settings.";
 
+// What it says without its pictures and sounds, which would read as their addresses.
+const words = async (plugin: ReactRNPlugin, text: RichTextInterface = []) =>
+  (await plugin.richText.toString(text.filter((part) => typeof part === 'string' || (part.i !== 'i' && part.i !== 'a')))).trim();
+
 /** The reviews of the last `days`, or every one the knowledge base holds. */
 async function reviews(plugin: ReactRNPlugin, days: number): Promise<Reading[]> {
   const since = Date.now() - days * DAY;
   const found = await Promise.all((await plugin.card.getAll()).map(async (card) => {
     const recent = (card.repetitionHistory ?? []).filter(({ date, score }) => score in RESULTS && +new Date(date) >= since);
     if (!recent.length) return [];
-    const text = (await card.getRem())?.text;
-    const front = text && (await plugin.richText.toString(text)).trim();
+    const rem = await card.getRem();
+    // A card with a picture for its front is known by its answer, and one with no words at all by the picture's address.
+    const text = (await words(plugin, rem?.text)) || (await words(plugin, rem?.backText)) || (rem?.text && (await plugin.richText.toString(rem.text)).trim());
     return recent.map(({ date, score, responseTime }) => ({
       at: new Date(date).toISOString(),
-      value: { ...(front ? { card: front } : {}), result: RESULTS[score], ...(responseTime ? { seconds: Math.round(responseTime / 100) / 10 } : {}) },
+      value: { ...(text ? { card: text } : {}), result: RESULTS[score], ...(responseTime ? { seconds: Math.round(responseTime / 100) / 10 } : {}) },
     }));
   }));
   return found.flat();
