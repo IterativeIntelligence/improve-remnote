@@ -52,11 +52,14 @@ function parts(readings: Reading[]): Reading[][] {
   return made;
 }
 
-// Whether it is a whole link, so that no reviews go to an address still being typed.
+// The only places reviews are ever sent: Improve, and the copy of it where we try changes first.
+const IMPROVE = ['https://letsimprove.com', 'https://staging.letsimprove.com'];
+
+/** Whether it is a whole link of Improve's own, so that no reviews go anywhere else, or to an address still being typed. */
 function isLink(link: string): boolean {
   try {
-    const { pathname, searchParams } = new URL(link);
-    return pathname === '/api/c/custom/public/send' && !!searchParams.get('t');
+    const { origin, pathname, searchParams } = new URL(link);
+    return IMPROVE.includes(origin) && pathname === '/api/c/custom/public/send' && !!searchParams.get('t');
   } catch { return false; }
 }
 
@@ -82,8 +85,8 @@ async function send(plugin: ReactRNPlugin, days: number, say: boolean): Promise<
   try {
     const found = await reviews(plugin, first ? Infinity : days);
     for (const readings of found.length ? parts(found) : []) {
-      // Plain text, so a browser asks the server nothing before it sends.
-      const answer = await fetch(link, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ fields: FIELDS, daily: { sum: 'seconds' }, readings }) });
+      // Plain text, so a browser asks the server nothing before it sends. A redirect is an error, so none can take reviews elsewhere.
+      const answer = await fetch(link, { method: 'POST', redirect: 'error', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ fields: FIELDS, daily: { sum: 'seconds' }, readings }) });
       if (answer.status === 403) throw new Error('this link has ended. Ask your Improve coach for a new one.');
       if (!answer.ok) throw new Error(((await answer.json().catch(() => null)) as { error?: string } | null)?.error ?? `it answered ${answer.status}`);
     }

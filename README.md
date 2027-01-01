@@ -11,7 +11,7 @@ Your past reviews are sent the first time. After that, reviews are sent when Rem
 
 ## Data privacy
 
-This plugin sends data to a third party: Improve, at the link you paste. For each review it sends
+This plugin sends data to a third party: Improve, at the link you paste. It sends only over HTTPS to `https://letsimprove.com` or `https://staging.letsimprove.com` (where we try changes first), refuses a link to anywhere else, and never follows a redirect. For each review it sends
 
 - when you answered the card,
 - the text of the card's front, or of its answer when the front is a picture, or the picture's address when neither has any text,
